@@ -1,0 +1,58 @@
+name: Gerar APK Android (opcional)
+
+# Rode manualmente: aba Actions -> "Gerar APK Android" -> Run workflow -> informe o nome do app
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Nome do app (igual ao nome do arquivo em /apps, sem .html)"
+        required: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Converter HTML em PWA
+        run: |
+          pip install pillow
+          python tools/build.py
+
+      - name: Montar projeto Android (Capacitor)
+        run: |
+          SLUG=$(python -c "import sys;sys.path.insert(0,'tools');import build;print(build.slugify('${{ github.event.inputs.app }}'))")
+          test -d "_site/$SLUG" || { echo "App '$SLUG' não encontrado em /apps"; exit 1; }
+          NOME=$(python -c "import json;print(json.load(open('_site/$SLUG/manifest.webmanifest'))['name'])")
+          mkdir apk && cd apk
+          npm init -y >/dev/null
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          mkdir www && cp -r "../_site/$SLUG/." www/
+          npx cap init "$NOME" "com.meusapps.${SLUG//-/}" --web-dir www
+          npx cap add android
+          npx cap sync android
+          echo "SLUG=$SLUG" >> $GITHUB_ENV
+
+      - name: Compilar APK
+        run: |
+          cd apk/android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.SLUG }}-apk
+          path: apk/android/app/build/outputs/apk/debug/app-debug.apk
